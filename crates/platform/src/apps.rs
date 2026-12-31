@@ -82,9 +82,16 @@ fn shortcuts(dir: &Path) -> Vec<PathBuf> {
 fn desktops() -> impl Iterator<Item = PathBuf> {
     [&FOLDERID_Desktop, &FOLDERID_PublicDesktop].into_iter().filter_map(known_dir)
 }
+/// Without the shortcuts that go by the name of a known app. Windows takes some milliseconds to read one, and most
+/// programs have one in the Start menu too.
+fn unknown(files: Vec<PathBuf>, known: &[(App, bool)]) -> Vec<PathBuf> {
+    let names: std::collections::HashSet<String> = known.iter().map(|a| a.0.name.to_lowercase()).collect();
+    files.into_iter().filter(|f| !f.file_stem().is_some_and(|n| names.contains(&n.to_string_lossy().to_lowercase()))).collect()
+}
 /// Many games put a shortcut there and none into the Start menu.
-fn on_desktop() -> Vec<(App, bool)> {
-    let found = desktops().flat_map(|d| shortcuts(&d)).filter_map(|path| {
+fn on_desktop(known: &[(App, bool)]) -> Vec<(App, bool)> {
+    let files = unknown(desktops().flat_map(|d| shortcuts(&d)).collect(), known);
+    let found = files.into_iter().filter_map(|path| {
         let id = path.to_string_lossy().into_owned();
         let app = App { name: path.file_stem()?.to_string_lossy().into_owned(), ..Default::default() };
         if path.extension()?.eq_ignore_ascii_case("url") {
@@ -174,7 +181,7 @@ pub fn installed() -> Vec<App> {
         }
     };
     let mut v = read().unwrap_or_default();
-    v.extend(new_ones(&v, on_desktop()));
+    v.extend(new_ones(&v, on_desktop(&v)));
     let mut v = own_targets(v);
     // Manuals and web links next to programs only get in the way.
     v.retain(|a| {
@@ -947,6 +954,13 @@ mod tests {
         ];
         let names: Vec<_> = new_ones(&known, found).into_iter().map(|a| a.0.name).collect();
         assert_eq!(names, ["Play the game", "Another profile", "A link"]);
+    }
+    #[test]
+    fn shortcuts_of_known_apps_are_not_read() {
+        let known = ["Mail", "Żagle 2.0"].map(|n| (App { name: n.into(), ..Default::default() }, false));
+        let files = ["mail.lnk", "Mail 2.lnk", "ŻAGLE 2.0.LNK", "Żagle.lnk", "MAIL.url", "Game.url"].map(|f| Path::new(r"C:\Users\a\Desktop").join(f));
+        let left = unknown(files.to_vec(), &known);
+        assert_eq!(left, [&files[1], &files[3], &files[5]].map(PathBuf::clone));
     }
     #[test]
     fn only_links_of_launchers_are_games() {
